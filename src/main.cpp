@@ -12,7 +12,7 @@
 // Options (also key=value lines in tcashminer.conf, without "--"):
 //   -o / --pool URL (repeatable, failover order)   -u / --user ADDRESS.RIG   -p / --pass X
 //   --gpus 0,1|all   --stats N (seconds)   --log FILE   --args-file FILE   --cafile FILE
-//   --instances N (0 = auto)   --status-file FILE (JSON: Sol/s per GPU and PCI bus, shares, blocks, uptime)
+//   --instances N (0 = auto)   --sched auto|spin|yield|blocking   --status-file FILE (JSON: Sol/s per GPU and PCI bus, shares, blocks, uptime)
 //   -o http://host:port (or --solo) = solo mining on a TCASH node
 //
 // Stratum (s-nomp, Zcash / ZIP 301 style):
@@ -62,7 +62,7 @@
 #include "http_rpc.h"
 #include "../gpu/tg_api.h"
 
-#define TCASHMINER_VERSION "1.0.0"
+#define TCASHMINER_VERSION "1.1.0"
 
 using Clock = std::chrono::steady_clock;
 
@@ -192,6 +192,7 @@ struct Config {
     std::string solo;               // http://host:port of a TCASH node (solo mining)
     std::string rpcauth;            // user:pass for the node RPC (empty = none)
     int instances = 0;              // solver instances per GPU (0 = automatic: measured once, cached)
+    std::string sched = "auto";     // CUDA host scheduling: auto (measured) | spin | yield | blocking
     std::string status_file;        // JSON status written every stats period (HiveOS h-stats.sh)
     std::vector<int> gpus;          // empty = all
     std::string cafile;
@@ -203,6 +204,8 @@ struct Config {
     int bench_seconds = 60;
     std::string exe_dir = ".";
 };
+
+static const char* sched_name(int code);
 
 static std::string trim(const std::string& s)
 {
@@ -234,6 +237,7 @@ static bool apply_option(Config& c, const std::string& key, const std::string& v
     else if (k == "solo") c.solo = val;
     else if (k == "rpcauth") c.rpcauth = val;
     else if (k == "instances") c.instances = atoi(val.c_str());
+    else if (k == "sched") c.sched = val;
     else if (k == "status-file" || k == "status_file") c.status_file = val;
     else if (k == "stats") c.stats = atoi(val.c_str());
     else if (k == "log") c.logfile = val;
@@ -388,8 +392,9 @@ static void gpu_worker(const Config& cfg, int idx, int dev)
     st.beat_ms = now_ms();
     st.alive = true;
 #ifdef TG_STATIC
-    LOG("GPU %d: %s, sm_%d, %d SMs, %.0f MB (solver uses %.0f MB per instance), kernels %s, mode %d, BLAKE3 self-check passed", dev,
-        st.name.c_str(), tg_compute_capability(g), tg_sm_count(g), tg_memory(g) / 1048576.0, tg_memory_used(g) / 1048576.0, tg_image(g), tg_mode(g));
+    LOG("GPU %d: %s, sm_%d, %d SMs, %.0f MB (solver uses %.0f MB per instance), kernels %s, mode %d, sched %s, BLAKE3 self-check passed",
+        dev, st.name.c_str(), tg_compute_capability(g), tg_sm_count(g), tg_memory(g) / 1048576.0, tg_memory_used(g) / 1048576.0,
+        tg_image(g), tg_mode(g), sched_name(tg_sched(g)));
 #else
     LOG("GPU %d: %s, sm_%d, %d SMs, %.0f MB (solver uses %.0f MB), %s, BLAKE3 self-check passed", dev, st.name.c_str(), tg_compute_capability(g),
         tg_sm_count(g), tg_memory(g) / 1048576.0, tg_memory_used(g) / 1048576.0, tg_layout());
@@ -1042,12 +1047,36 @@ static int run_bench(const Config& cfg)
 
 
 // ---------------------------------------------------------------------------
-// solver instances per GPU: several runs at once on one GPU hide the host's work between kernels and fill large GPUs
+// solver instances and CUDA host scheduling per GPU model.
+// Instances: several runs at once on one GPU hide the host's work between kernels and fill large GPUs
 // (P104-100 with 5 cards on a 4-core CPU: 1 = 304, 2 = 331, 3 = 353, 4 = 369, 6 = 359 Sol/s per card).
-// Automatic choice (--instances 0): the GPUs are grouped by model; for each group, all its GPUs run together with
-// 1, 2, ... 6 instances (10 s each, kept while the total gains more than 2 %), so that the shared CPU is part of the
-// measure. The result is cached per model in tcashminer_tune.txt next to the executable; --instances N forces N.
+// Scheduling (thanks to a community tester): "blocking" frees the CPU while a run is on the GPU, "spin" wakes up at
+// once. On fast GPUs (runs of ~2 ms, RTX 50xx) spin gains ~+24 %, but only when every solver thread has a CPU core;
+// with fewer cores than threads (5 GPUs on a 4-core CPU, GTX 1660 on 2 cores) blocking is better.
+// --sched auto (default): for each GPU model, all its GPUs run together with 1, 2, ... instances (10 s each, kept while
+// the total gains more than 2 %) in blocking mode, then in spin mode when the CPU has a core for each thread; the
+// best pair is cached per model in tcashminer_tune.txt ("spin:2", "blocking:4"). --sched spin|yield|blocking and
+// --instances N force the choice.
 // ---------------------------------------------------------------------------
+static int sched_code(const std::string& name)
+{
+    if (name == "spin") return TG_SCHED_SPIN;
+    if (name == "yield") return TG_SCHED_YIELD;
+    if (name == "blocking" || name == "block" || name == "blocking_sync") return TG_SCHED_BLOCKING;
+    if (name == "cuda-auto" || name == "cuda_auto") return TG_SCHED_AUTO;
+    return -1;      // "auto": measured
+}
+
+static const char* sched_name(int code)
+{
+    switch (code) {
+    case TG_SCHED_SPIN: return "spin";
+    case TG_SCHED_YIELD: return "yield";
+    case TG_SCHED_AUTO: return "cuda-auto";
+    default: return "blocking";
+    }
+}
+
 static double measure_instances(const std::vector<int>& devs, int k, int seconds)
 {
     std::atomic<uint64_t> sols(0);
@@ -1084,20 +1113,36 @@ static double measure_instances(const std::vector<int>& devs, int k, int seconds
     return fail ? -1.0 : r;
 }
 
+struct TuneChoice {
+    int sched = TG_SCHED_BLOCKING;
+    int instances = 1;
+};
+
 static std::vector<int> instances_for(const Config& cfg, const std::vector<int>& devs)
 {
     std::vector<int> out(devs.size(), cfg.instances > 0 ? cfg.instances : 1);
 #ifdef TG_STATIC
-    if (cfg.instances > 0) return out;
+    const int forced_sched = sched_code(cfg.sched);
+    if (cfg.sched != "auto" && forced_sched < 0) LOG("unknown sched '%s' (auto|spin|yield|blocking): auto", cfg.sched.c_str());
+    if (forced_sched >= 0) tg_set_sched(-1, forced_sched);
+    if (cfg.instances > 0 && forced_sched >= 0) return out;
+    const int cores = std::max(1, (int)std::thread::hardware_concurrency());
     std::string path = cfg.exe_dir + "/tcashminer_tune.txt";
-    std::map<std::string, int> cache;
+    std::map<std::string, TuneChoice> cache;
     if (FILE* f = fopen(path.c_str(), "r")) {
         char line[512];
         while (fgets(line, sizeof line, f)) {
             std::string l = trim(line);
             if (l.empty() || l[0] == '#') continue;
             size_t eq = l.rfind('=');
-            if (eq != std::string::npos) cache[l.substr(0, eq)] = atoi(l.c_str() + eq + 1);
+            if (eq == std::string::npos) continue;
+            std::string v = l.substr(eq + 1);
+            TuneChoice c;
+            size_t colon = v.find(':');
+            if (colon == std::string::npos && forced_sched < 0) continue;          // 1.0.0 cache (no scheduling): measure again
+            if (colon == std::string::npos) c.instances = atoi(v.c_str());
+            else { c.sched = std::max(0, sched_code(v.substr(0, colon))); c.instances = atoi(v.c_str() + colon + 1); }
+            if (c.instances >= 1 && c.instances <= 6) cache[l.substr(0, eq)] = c;
         }
         fclose(f);
     }
@@ -1116,35 +1161,79 @@ static std::vector<int> instances_for(const Config& cfg, const std::vector<int>&
         int maxn = (per && mem > (256ull << 20)) ? (int)std::min<uint64_t>(6, (mem - (256ull << 20)) / per) : 1;
         maxn_of[key] = std::max(1, maxn);
     }
+    auto sweep = [&](const std::string& key, const std::vector<int>& gd, int sched, int maxn, double& bestr) {
+        tg_set_sched(-1, sched);
+        int best = 1;
+        if (cfg.instances > 0) {
+            bestr = measure_instances(gd, cfg.instances, 10);
+            LOG("tune %s: %s, %d instance(s) per GPU %.1f Sol/s", key.c_str(), sched_name(sched), cfg.instances, bestr);
+            return cfg.instances;
+        }
+        bestr = measure_instances(gd, 1, 10);
+        LOG("tune %s: %s, 1 instance per GPU %.1f Sol/s", key.c_str(), sched_name(sched), bestr);
+        for (int n = 2; n <= maxn && bestr > 0; n++) {
+            double r = measure_instances(gd, n, 10);
+            LOG("tune %s: %s, %d instances per GPU %.1f Sol/s", key.c_str(), sched_name(sched), n, r);
+            if (r > bestr * 1.02) { bestr = r; best = n; } else break;
+        }
+        return best;
+    };
     bool changed = false;
+    std::map<std::string, TuneChoice> chosen;
     for (auto& g : groups) {
         const std::string& key = g.first;
         auto it = cache.find(key);
-        int best = 1;
-        if (it != cache.end() && it->second >= 1 && it->second <= 6) {
-            best = it->second;
-        } else {
-            std::vector<int> gd;
-            for (size_t i : g.second) gd.push_back(devs[i]);
-            LOG("tune %s: measuring solver instances on %d GPU(s) together (up to %d x 13 s)", key.c_str(), (int)gd.size(),
-                maxn_of[key]);
-            double bestr = measure_instances(gd, 1, 10);
-            LOG("tune %s: 1 instance per GPU %.1f Sol/s", key.c_str(), bestr);
-            for (int n = 2; n <= maxn_of[key] && bestr > 0; n++) {
-                double r = measure_instances(gd, n, 10);
-                LOG("tune %s: %d instances per GPU %.1f Sol/s", key.c_str(), n, r);
-                if (r > bestr * 1.02) { bestr = r; best = n; } else break;
-            }
-            LOG("tune %s: %d instance(s) per GPU kept (%.1f Sol/s); saved in tcashminer_tune.txt", key.c_str(), best, bestr);
-            cache[key] = best;
-            changed = true;
+        if (it != cache.end() && (forced_sched < 0 || it->second.sched == forced_sched) && cfg.instances <= 0) {
+            chosen[key] = it->second;
+            continue;
         }
-        for (size_t i : g.second) out[i] = best;
+        std::vector<int> gd;
+        for (size_t i : g.second) gd.push_back(devs[i]);
+        const int threads_left = cores - 1;      // one core for the network / main threads
+        TuneChoice c;
+        if (forced_sched >= 0) {
+            double r = 0;
+            c.sched = forced_sched;
+            c.instances = sweep(key, gd, forced_sched, maxn_of[key], r);
+        } else {
+            LOG("tune %s: measuring CUDA scheduling and solver instances on %d GPU(s) together (%d CPU threads)",
+                key.c_str(), (int)gd.size(), cores);
+            double rb = 0, rs = 0;
+            int nb = sweep(key, gd, TG_SCHED_BLOCKING, maxn_of[key], rb);
+            c.sched = TG_SCHED_BLOCKING;
+            c.instances = nb;
+            int max_spin = (int)gd.size() > 0 ? threads_left / (int)gd.size() : 0;
+            if (max_spin >= 1) {
+                int ns = sweep(key, gd, TG_SCHED_SPIN, std::min(maxn_of[key], max_spin), rs);
+                if (rs > rb * 1.02) { c.sched = TG_SCHED_SPIN; c.instances = ns; }
+            } else {
+                LOG("tune %s: spin not tried (%d GPU(s) for %d CPU threads)", key.c_str(), (int)gd.size(), cores);
+            }
+            LOG("tune %s: %s, %d instance(s) per GPU kept (blocking %.1f, spin %.1f Sol/s); saved in tcashminer_tune.txt",
+                key.c_str(), sched_name(c.sched), c.instances, rb, rs);
+        }
+        chosen[key] = c;
+        if (cfg.instances <= 0) { cache[key] = c; changed = true; }
+    }
+    // spin needs a CPU core per solver thread over the whole rig (groups are measured one after the other)
+    int spin_threads = 0;
+    for (auto& g : groups)
+        if (chosen[g.first].sched == TG_SCHED_SPIN) spin_threads += chosen[g.first].instances * (int)g.second.size();
+    bool too_many = spin_threads > std::max(1, cores - 1);
+    if (too_many && forced_sched < 0) LOG("spin needs %d CPU threads, %d available: blocking for every GPU", spin_threads, cores);
+    tg_set_sched(-1, forced_sched >= 0 ? forced_sched : TG_SCHED_BLOCKING);
+    for (auto& g : groups) {
+        TuneChoice c = chosen[g.first];
+        if (too_many && forced_sched < 0) c.sched = TG_SCHED_BLOCKING;
+        for (size_t i : g.second) {
+            out[i] = c.instances;
+            tg_set_sched(devs[i], c.sched);
+        }
     }
     if (changed)
         if (FILE* f = fopen(path.c_str(), "w")) {
-            fprintf(f, "# TCashMiner: solver instances per GPU model (measured; delete this file to measure again)\n");
-            for (auto& kv : cache) fprintf(f, "%s=%d\n", kv.first.c_str(), kv.second);
+            fprintf(f, "# TCashMiner: CUDA scheduling and solver instances per GPU model (measured; delete this file to measure again)\n");
+            for (auto& kv : cache) fprintf(f, "%s=%s:%d\n", kv.first.c_str(), sched_name(kv.second.sched), kv.second.instances);
             fclose(f);
         }
 #endif
@@ -1198,7 +1287,7 @@ int main(int argc, char** argv)
         if (a == "--help" || a == "-h") {
             printf("TCashMiner %s - TCASH (TCSH) Equihash 200,9 BLAKE3 GPU miner, no dev fee\n"
                    "  tcashminer [--config file] [--args-file file] [-o url] [-u address.rig] [-p x] [--gpus 0,1|all]\n"
-                   "             [--solo http://host:port] [--rpcauth user:pass] [--instances N]\n"
+                   "             [--solo http://host:port] [--rpcauth user:pass] [--instances N] [--sched auto|spin|yield|blocking]\n"
                    "             [--cafile f] [--stats s] [--log file] [--status-file f] [--test] [--bench [s]]\n",
                    TCASHMINER_VERSION);
             return 0;

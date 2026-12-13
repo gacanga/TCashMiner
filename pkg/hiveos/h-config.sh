@@ -5,7 +5,7 @@
 #   Wallet   : %WAL%.%WORKER_NAME%   (pool mode; ignored in solo: the node pays its mining.miner_address)
 #   Pass     : x
 #   Extra config arguments: one "key=value" per line (or --key value), for example
-#     gpus=0,1          instances=4          rpcauth=__cookie__:PASSWORD          stats=30
+#     gpus=0,1          instances=4          sched=spin          rpcauth=__cookie__:PASSWORD          stats=30
 cd "$(dirname "$(readlink -f "$0")")" || exit 1
 . ./h-manifest.conf
 {
@@ -25,6 +25,6 @@ cd "$(dirname "$(readlink -f "$0")")" || exit 1
   echo "# from the flight sheet (later lines win)"
   printf '%s\n' "$CUSTOM_USER_CONFIG" | tr ';' '\n' \
     | sed -e 's/^[[:space:]]*--\([a-z_-]*\)[[:space:]]\+/\1=/' -e 's/^[[:space:]]*//' \
-    | grep -E '^(gpus|devices|instances|solo|rpcauth|stats|cafile|pool|url)[[:space:]]*=' || true
+    | grep -E '^(gpus|devices|instances|sched|solo|rpcauth|stats|cafile|pool|url)[[:space:]]*=' || true
 } > "$CUSTOM_CONFIG_FILENAME.tmp" && mv -f "$CUSTOM_CONFIG_FILENAME.tmp" "$CUSTOM_CONFIG_FILENAME"
 true

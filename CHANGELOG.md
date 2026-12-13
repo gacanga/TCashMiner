@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.0 - 2026-12-13
+
+- CUDA host scheduling: new option `--sched auto|spin|yield|blocking` (thanks to a community tester). `auto` (default)
+  measures blocking and spin with the solver instances, per card model, and keeps the best; spin is used only when the
+  CPU has a core for each solver thread. Measured by users: RTX 5060 Ti ~600 -> ~745 Sol/s, RTX 5070 Ti ~1,300 Sol/s.
+- `tcashminer_tune.txt` now stores scheduling and instances (`spin:2`, `blocking:4`); a 1.0.0 file is measured again.
+- The GPU line at start shows the scheduling. README: Linux troubleshooting (memory or core clocks locked low).
+
 ## 1.0.0 - 2026-12-13
 
 First public release.

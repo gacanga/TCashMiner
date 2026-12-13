@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # TCashMiner - HiveOS stats (sourced by the Hive agent): sets $khs (total, thousands of Sol/s) and $stats (JSON)
 TC_STATUS=/run/tcashminer/status.json
-TC_EMPTY='{"hs":[],"hs_units":"hs","temp":[],"fan":[],"uptime":0,"ver":"1.0.0","ar":[0,0],"algo":"equihash200_9","bus_numbers":[]}'
+TC_EMPTY='{"hs":[],"hs_units":"hs","temp":[],"fan":[],"uptime":0,"ver":"1.1.0","ar":[0,0],"algo":"equihash200_9","bus_numbers":[]}'
 khs=0
 stats=$TC_EMPTY
 if [[ -f $TC_STATUS ]] && (( $(date +%s) - $(stat -c %Y "$TC_STATUS") < 120 )); then
@@ -30,6 +30,6 @@ if [[ -f $TC_STATUS ]] && (( $(date +%s) - $(stat -c %Y "$TC_STATUS") < 120 )); 
     --argjson up "$(jq -r '.uptime // 0' "$TC_STATUS")" \
     --argjson acc "$(jq -r '(.accepted // 0) + (.blocks // 0)' "$TC_STATUS")" \
     --argjson rej "$(jq -r '.rejected // 0' "$TC_STATUS")" \
-    '{hs: $hs, hs_units: "hs", temp: $temp, fan: $fan, uptime: $up, ver: "1.0.0", ar: [$acc, $rej], algo: "equihash200_9", bus_numbers: $bus}')
+    '{hs: $hs, hs_units: "hs", temp: $temp, fan: $fan, uptime: $up, ver: "1.1.0", ar: [$acc, $rej], algo: "equihash200_9", bus_numbers: $bus}')
 fi
 [[ -z $stats ]] && stats=$TC_EMPTY

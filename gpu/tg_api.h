@@ -43,6 +43,12 @@ TG_API int         tg_solve(void* ctx, const uint8_t header108[108], const uint8
 #ifdef TG_STATIC
 // tg_engine.cpp only
 TG_API void        tg_set_kernel_path(const char* path);       // tg_kernels.bin (default: current directory)
+#define TG_SCHED_AUTO 0
+#define TG_SCHED_SPIN 1
+#define TG_SCHED_YIELD 2
+#define TG_SCHED_BLOCKING 4
+TG_API void        tg_set_sched(int device, int sched);         // CUDA context scheduling, device -1 = all GPUs
+TG_API int         tg_sched(void* ctx);                         // scheduling of this instance's context
 TG_API const char* tg_image(void* ctx);                         // kernel image chosen for the GPU
 TG_API int         tg_mode(void* ctx);                          // solver mode (1 = RB 9, 2 = RB 8 for sm_50)
 TG_API int         tg_device_info(int device, char* name, int name_len, int* cc, int* sms, uint64_t* mem);

@@ -43,7 +43,7 @@ typedef struct CUfunc_st* CUfunction;
 typedef struct CUstream_st* CUstream;
 typedef unsigned long long CUdeviceptr;
 enum { ATTR_SM_COUNT = 16, ATTR_CC_MAJOR = 75, ATTR_CC_MINOR = 76 };
-enum { CU_CTX_SCHED_BLOCKING_SYNC = 4 };
+enum { CU_CTX_SCHED_AUTO = 0, CU_CTX_SCHED_SPIN = 1, CU_CTX_SCHED_YIELD = 2, CU_CTX_SCHED_BLOCKING_SYNC = 4 };
 enum { CU_JIT_ERROR_LOG_BUFFER = 5, CU_JIT_ERROR_LOG_BUFFER_SIZE_BYTES = 6 };
 
 struct Cu {
@@ -194,8 +194,20 @@ struct Dev {
     CUfunction f[11] = {};
     uint64_t layout[6] = {};
     bool checked = false;
+    int sched = CU_CTX_SCHED_BLOCKING_SYNC;
 };
 static std::map<int, Dev*> g_devs;
+// host thread scheduling of the CUDA context while it waits for the GPU (per GPU; -1 = default for all).
+// BLOCKING_SYNC frees the CPU (best when there are more solver threads than CPU cores), SPIN wakes up at once
+// (best on fast GPUs whose runs last ~2 ms, when every solver thread has a CPU core).
+static std::map<int, int> g_sched;
+static int sched_for(int ordinal)
+{
+    auto it = g_sched.find(ordinal);
+    if (it != g_sched.end()) return it->second;
+    it = g_sched.find(-1);
+    return it != g_sched.end() ? it->second : CU_CTX_SCHED_BLOCKING_SYNC;
+}
 
 static const char* KN[11] = { "first_b3", "d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8", "last", "layout" };
 
@@ -226,7 +238,8 @@ static Dev* get_dev(int ordinal, std::string& err)
     d->mode = d->cc == 50 ? 2 : 1;
     const Image* im = pick_image(d->cc, d->image);
     if (!im) { err = "no kernel image for compute capability " + std::to_string(d->cc); delete d; return nullptr; }
-    if ((r = cu.CtxCreate(&d->ctx, CU_CTX_SCHED_BLOCKING_SYNC, d->dev)) != 0) { err = cu_err("cuCtxCreate", r); delete d; return nullptr; }
+    d->sched = sched_for(ordinal);
+    if ((r = cu.CtxCreate(&d->ctx, (unsigned)d->sched, d->dev)) != 0) { err = cu_err("cuCtxCreate", r); delete d; return nullptr; }
     char log[8192] = { 0 };
     int opts[2] = { CU_JIT_ERROR_LOG_BUFFER, CU_JIT_ERROR_LOG_BUFFER_SIZE_BYTES };
     void* vals[2] = { log, (void*)(uintptr_t)sizeof log };
@@ -358,6 +371,15 @@ static void sort_pair(uint32_t* a, uint32_t len)
 extern "C" {
 
 TG_API void tg_set_kernel_path(const char* path) { g_kernel_path = path ? path : ""; }
+
+TG_API void tg_set_sched(int device, int sched)
+{
+    std::lock_guard<std::mutex> lk(g_mtx);
+    if (sched != CU_CTX_SCHED_AUTO && sched != CU_CTX_SCHED_SPIN && sched != CU_CTX_SCHED_YIELD) sched = CU_CTX_SCHED_BLOCKING_SYNC;
+    g_sched[device] = sched;     // applies to contexts created afterwards (a GPU's context lives while it has instances)
+}
+
+TG_API int tg_sched(void* ctx) { return ctx ? ((TgCtx*)ctx)->d->sched : 0; }
 
 TG_API int tg_device_count(void)
 {

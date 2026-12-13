@@ -12,8 +12,8 @@ Minage en pool et en solo, toutes les cartes dans un seul processus. Windows, Li
   l'adresse `[mining] miner_address` du nœud.
 - **Détecte les cartes et s'adapte.** Au démarrage, chaque carte est identifiée (nom, compute capability, nombre de SM,
   mémoire), l'image de noyaux qui lui correspond est chargée, un auto-contrôle BLAKE3 tourne sur la carte (le mineur
-  refuse de miner sur une carte en désaccord avec le CPU), puis le nombre d'instances de solveur par carte (1 à 6) est
-  mesuré une fois par modèle de carte et gardé dans `tcashminer_tune.txt`.
+  refuse de miner sur une carte en désaccord avec le CPU), puis l'ordonnancement CUDA (blocking ou spin) et le nombre
+  d'instances de solveur par carte (1 à 6) sont mesurés une fois par modèle de carte et gardés dans `tcashminer_tune.txt`.
 - **De Maxwell (GTX 9xx) aux RTX 50xx.** Noyaux précompilés pour sm_50, 52, 60, 61, 70, 75, 80, 86, 89, 90, 100, 120,
   plus du PTX pour les cartes plus récentes. Aucun CUDA Toolkit à installer : seulement le pilote NVIDIA (525 ou plus
   récent ; 570 ou plus récent pour les RTX 50xx).
@@ -25,9 +25,12 @@ Minage en pool et en solo, toutes les cartes dans un seul processus. Windows, Li
 | Carte | Sol/s par carte | Remarques |
 |---|---|---|
 | P104-100 (Pascal, sm_61) | environ 370 | 5 cartes sur un CPU 4 cœurs, 4 instances par carte (auto) |
-| RTX 5070 Ti (Blackwell, sm_120), d'origine | 1 130 à 1 235 | retour d'un utilisateur |
+| RTX 5070 Ti (Blackwell, sm_120), d'origine | 1 130 à 1 235 (blocking), environ 1 300 (spin, 2 instances, cœur ~2 470 MHz) | retours d'utilisateurs |
+| RTX 5060 Ti (Blackwell, sm_120) | environ 600 (blocking), environ 745 (spin, 1 instance) | retour d'un utilisateur |
+| RTX 3080 (Ampere, sm_86) | environ 540 | retour d'un utilisateur, 1.0.0 |
+| GTX 1660 (Turing, sm_75) | environ 250 à 85 W | retour d'un utilisateur, limitée par la puissance |
 
-P104-100 mesurée par nous ; RTX 5070 Ti selon le retour d'un utilisateur. Les autres générations exécutent le même code
+P104-100 mesurée par nous ; les autres cartes selon les retours d'utilisateurs (merci pour la piste de l'ordonnancement). Les autres générations exécutent le même code
 et sont vérifiées au démarrage par l'auto-contrôle sur la carte ; vos résultats sur d'autres cartes sont les bienvenus
 (ouvrez une issue avec la sortie de `--bench 60`).
 
@@ -35,7 +38,7 @@ et sont vérifiées au démarrage par l'auto-contrôle sur la carte ; vos résul
 
 ### Windows
 
-1. Décompressez `TCashMiner-1.0.0-windows.zip`.
+1. Décompressez `TCashMiner-1.1.0-windows.zip`.
 2. Modifiez `tcashminer.conf` : mettez votre adresse TCASH dans `user=YOUR_TCASH_ADDRESS.rig1`.
 3. Lancez `start.bat` (il relance le mineur s'il s'arrête).
 
@@ -44,8 +47,8 @@ et sont vérifiées au démarrage par l'auto-contrôle sur la carte ; vos résul
 ### Linux
 
 ```
-tar xzf TCashMiner-1.0.0-linux.tar.gz
-cd TCashMiner-1.0.0-linux
+tar xzf TCashMiner-1.1.0-linux.tar.gz
+cd TCashMiner-1.1.0-linux
 nano tcashminer.conf          # votre adresse TCASH dans user=
 ./start.sh
 ```
@@ -61,7 +64,7 @@ Feuille de vol (flight sheet) :
 | Coin | TCSH |
 | Wallet | votre adresse TCASH |
 | Miner | Custom |
-| Installation URL | `https://github.com/gacanga/TCashMiner/releases/download/v1.0.0/tcashminer-1.0.0.tar.gz` |
+| Installation URL | `https://github.com/gacanga/TCashMiner/releases/download/v1.1.0/tcashminer-1.1.0.tar.gz` |
 | Hash algorithm | equihash200_9 |
 | Wallet and worker template | `%WAL%.%WORKER_NAME%` |
 | Pool URL | `pool.tcash.one:3334` (plusieurs URL séparées par des espaces = secours) |
@@ -72,6 +75,17 @@ Pour le solo sous HiveOS, mettez votre nœud dans Pool URL : `http://IP_DU_NOEUD
 
 Scripts utiles dans `/hive/miners/custom/tcashminer/` : `test_gpus.sh`, `bench.sh` (arrêtez d'abord le mineur avec
 `miner stop`) et `retune.sh` (refaire la mesure des instances au prochain démarrage).
+
+## Dépannage (Linux)
+
+- **Vitesse et consommation très basses** (par exemple 90 Sol/s à 70 W sur une RTX 5070 Ti) : une fréquence mémoire
+  verrouillée basse par un réglage fait pour un autre algo divise la vitesse par 10 environ, car Equihash 200,9 dépend
+  beaucoup de la mémoire. Remettez les fréquences par défaut avec `sudo nvidia-smi -rmc` et `sudo nvidia-smi -rgc`
+  (ou retirez le verrouillage de votre outil d'overclocking).
+- Une fréquence du cœur bridée pour un autre algo (par exemple 1 800 MHz) coûte environ 20 % ; autour de 2 450 MHz,
+  c'est mieux sur les RTX 50xx.
+- Après un changement de cartes ou de réglages, supprimez `tcashminer_tune.txt` (ou lancez `retune.sh` sous HiveOS)
+  pour refaire la mesure.
 
 ## Minage en solo
 
@@ -105,6 +119,7 @@ Chaque option se donne en ligne de commande (`--clé valeur`) ou en ligne `clé=
 | `--rpcauth user:pass` | identifiants RPC du nœud (authentification par cookie) |
 | `--gpus 0,1` ou `all` | cartes utilisées (numéros comme dans `nvidia-smi`) |
 | `--instances N` | instances de solveur par carte ; `0` = mesuré automatiquement (défaut) |
+| `--sched auto\|spin\|yield\|blocking` | ordonnancement CUDA côté processeur : `auto` (défaut) mesure blocking et spin par modèle de carte ; spin est plus rapide sur les cartes rapides quand le processeur a un cœur par instance, blocking vaut mieux sinon |
 | `--stats S` | secondes entre deux lignes de vitesse (défaut 60) |
 | `--log FICHIER` | écrit aussi le journal dans FICHIER |
 | `--status-file FICHIER` | état JSON (Sol/s par carte et bus PCI, parts, blocs, durée) réécrit à chaque période de stats |
