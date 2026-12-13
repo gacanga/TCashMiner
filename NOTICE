@@ -1,0 +1,15 @@
+TCashMiner - GPU miner for TCASH (TCSH), Equihash (200,9) with TCASH's BLAKE3 list hash.
+Copyright 2026 Julien Motte.  No developer fee.
+
+The program as distributed (binaries and the whole source tree) is licensed under the GNU General Public License
+version 3 (see LICENSE), because its GPU kernels and solver host logic come from djezo's cuda_djezo Equihash
+solver (nheqminer, NiceHash, GPL-3.0) as adapted by the TCASH developers (tcash-nheqminer).
+
+The following files are original work by the same author and are ALSO available under the Apache License 2.0
+(http://www.apache.org/licenses/LICENSE-2.0), as in YecMiner / FiloMiner:
+  src/main.cpp, src/eq_host.cpp, src/eq_host.h, src/eq_vectors.h, src/http_rpc.cpp, src/http_rpc.h,
+  src/json.h, src/tls_conn.cpp, src/tls_conn.h, tools/pack_kernels.py, the build scripts and pkg/.
+
+Test vectors (src/eq_vectors.h, tests/equihash-blake3-vectors.json) come from tcash-core
+(tools/pow/equihash-blake3-vectors.json) and are used for the self-tests only.
+Third-party parts: see THIRD_PARTY_NOTICES.md.

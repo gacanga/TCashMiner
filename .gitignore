@@ -1,0 +1,9 @@
+dist/
+kernels/
+release/
+logs/
+dev/
+bin/
+*.log
+status.json
+tcashminer_tune.txt
