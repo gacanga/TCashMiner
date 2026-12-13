@@ -78,12 +78,46 @@ Scripts utiles dans `/hive/miners/custom/tcashminer/` : `test_gpus.sh`, `bench.s
 
 ## Dépannage (Linux)
 
-- **Vitesse et consommation très basses** (par exemple 90 Sol/s à 70 W sur une RTX 5070 Ti) : une fréquence mémoire
-  verrouillée basse par un réglage fait pour un autre algo divise la vitesse par 10 environ, car Equihash 200,9 dépend
-  beaucoup de la mémoire. Remettez les fréquences par défaut avec `sudo nvidia-smi -rmc` et `sudo nvidia-smi -rgc`
-  (ou retirez le verrouillage de votre outil d'overclocking).
+### Vitesse et consommation très basses (fréquence mémoire verrouillée basse)
+
+Signes typiques : les shares sont acceptés et le journal ne montre aucune erreur, mais la vitesse est environ 10 fois
+trop basse et la carte consomme très peu (par exemple 90 Sol/s à 70 W sur une RTX 5070 Ti au lieu de 1 100 à
+1 300 Sol/s à 250 W), et l'autotune ne garde qu'une instance (`solver instances: GPU 0 x1`). Equihash 200,9 dépend de
+la mémoire : une fréquence mémoire verrouillée basse par un réglage fait pour un autre algo (ou par un outil
+d'overclocking) divise la vitesse par 10 environ.
+
+1. Pendant que le mineur tourne, regardez les fréquences :
+   ```
+   nvidia-smi --query-gpu=pstate,clocks.sm,clocks.mem,power.draw,power.limit,clocks_throttle_reasons.active --format=csv -l 2
+   ```
+   Une carte verrouillée affiche `P5` (ou `P8`) et une mémoire à quelques centaines de MHz (par exemple `810 MHz`)
+   pendant le minage. Une carte saine mine en `P2` ou `P0`, avec une mémoire à plusieurs milliers de MHz, et consomme
+   près de sa limite de puissance.
+2. Arrêtez le mineur, puis remettez les fréquences par défaut et gardez le pilote chargé :
+   ```
+   sudo nvidia-smi -rmc
+   sudo nvidia-smi -rgc
+   sudo nvidia-smi -pm 1
+   ```
+   Vérifiez que la limite de puissance n'a pas été baissée : `nvidia-smi -q -d POWER`.
+3. Supprimez le cache d'autotune dans le dossier du mineur (il a été mesuré sur la carte bridée), puis relancez :
+   ```
+   rm tcashminer_tune.txt
+   ```
+   Sous HiveOS, lancez plutôt `retune.sh`.
+4. Relancez la commande de l'étape 1 : `P2`/`P0`, mémoire à plusieurs milliers de MHz, consommation proche de la
+   limite. Une RTX 50xx doit maintenant utiliser 2 instances.
+5. Si la fréquence mémoire retombe au bout d'un moment ou après un redémarrage, quelque chose la reverrouille au
+   démarrage : un script d'overclocking, LACT, GreenWithEnvy, un service systemd ou une crontab qui lance
+   `nvidia-smi -lmc`. Cherchez-le avec :
+   ```
+   grep -rs "lmc\|lock-memory-clocks" /etc ~/.config ~/*.sh 2>/dev/null
+   ```
+
+### Autres cas
+
 - Une fréquence du cœur bridée pour un autre algo (par exemple 1 800 MHz) coûte environ 20 % ; autour de 2 450 MHz,
-  c'est mieux sur les RTX 50xx.
+  c'est mieux sur les RTX 50xx (`sudo nvidia-smi -rgc` retire la limite).
 - Après un changement de cartes ou de réglages, supprimez `tcashminer_tune.txt` (ou lancez `retune.sh` sous HiveOS)
   pour refaire la mesure.
 

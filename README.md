@@ -75,11 +75,43 @@ Helper scripts in `/hive/miners/custom/tcashminer/`: `test_gpus.sh`, `bench.sh` 
 
 ## Troubleshooting (Linux)
 
-- **Very low speed and low power** (for example 90 Sol/s at 70 W on an RTX 5070 Ti): a memory clock locked low by a
-  setting made for another algorithm divides the speed by about 10, because Equihash 200,9 is memory bound. Reset the
-  clocks with `sudo nvidia-smi -rmc` and `sudo nvidia-smi -rgc` (or remove the lock from your overclocking tool).
+### Low hashrate and low power (memory clock locked low)
+
+Typical signs: shares are accepted and the log shows no error, but the speed is about 10 times too low and the card
+draws very little power (for example 90 Sol/s at 70 W on an RTX 5070 Ti instead of 1,100-1,300 Sol/s at 250 W), and
+the autotune keeps a single instance (`solver instances: GPU 0 x1`). Equihash 200,9 is memory bound, so a memory clock
+locked low by a setting made for another algorithm (or by an overclocking tool) divides the speed by about 10.
+
+1. While the miner runs, look at the clocks:
+   ```
+   nvidia-smi --query-gpu=pstate,clocks.sm,clocks.mem,power.draw,power.limit,clocks_throttle_reasons.active --format=csv -l 2
+   ```
+   A locked card shows `P5` (or `P8`) and a memory clock of a few hundred MHz (for example `810 MHz`) while mining.
+   A healthy card mines in `P2` or `P0` with a memory clock of several thousand MHz and draws close to its power limit.
+2. Stop the miner, then reset the clocks and keep the driver loaded:
+   ```
+   sudo nvidia-smi -rmc
+   sudo nvidia-smi -rgc
+   sudo nvidia-smi -pm 1
+   ```
+   Check that the power limit was not lowered: `nvidia-smi -q -d POWER`.
+3. Delete the autotune cache in the miner folder (it was measured on the locked card), then start the miner again:
+   ```
+   rm tcashminer_tune.txt
+   ```
+   On HiveOS run `retune.sh` instead.
+4. Run the command of step 1 again: `P2`/`P0`, memory in the thousands of MHz, power close to the limit. An RTX 50xx
+   should now use 2 instances.
+5. If the memory clock falls back after a while or after a reboot, something locks it again at start-up: an overclocking
+   script, LACT, GreenWithEnvy, a systemd service or a crontab running `nvidia-smi -lmc`. Look for it with:
+   ```
+   grep -rs "lmc\|lock-memory-clocks" /etc ~/.config ~/*.sh 2>/dev/null
+   ```
+
+### Other cases
+
 - A core clock capped for another algorithm (for example 1,800 MHz) costs about 20 %; around 2,450 MHz is better on
-  RTX 50xx.
+  RTX 50xx (`sudo nvidia-smi -rgc` removes the cap).
 - After changing cards or settings, delete `tcashminer_tune.txt` (or run `retune.sh` on HiveOS) to measure again.
 
 ## Solo mining
