@@ -23,9 +23,10 @@ Pool and solo mining, all GPUs in one process. Windows, Linux and HiveOS.
 | GPU | Sol/s per card | Notes |
 |---|---|---|
 | P104-100 (Pascal, sm_61) | about 370 | 5 cards on a 4-core CPU, 4 instances per card (auto) |
+| RTX 5070 Ti (Blackwell, sm_120), stock | 1,130 to 1,235 | user report |
 
-This first release was measured on P104-100 only. Other generations run the same code and are checked at start by
-the on-card self-check; results on other cards are welcome (open an issue with the `--bench 60` output).
+P104-100 measured by us; RTX 5070 Ti reported by a user. Other generations run the same code and are checked at start
+by the on-card self-check; results on other cards are welcome (open an issue with the `--bench 60` output).
 
 ## Quick start
 

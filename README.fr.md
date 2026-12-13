@@ -25,9 +25,10 @@ Minage en pool et en solo, toutes les cartes dans un seul processus. Windows, Li
 | Carte | Sol/s par carte | Remarques |
 |---|---|---|
 | P104-100 (Pascal, sm_61) | environ 370 | 5 cartes sur un CPU 4 cœurs, 4 instances par carte (auto) |
+| RTX 5070 Ti (Blackwell, sm_120), d'origine | 1 130 à 1 235 | retour d'un utilisateur |
 
-Cette première version n'a été mesurée que sur P104-100. Les autres générations exécutent le même code et sont
-vérifiées au démarrage par l'auto-contrôle sur la carte ; vos résultats sur d'autres cartes sont les bienvenus
+P104-100 mesurée par nous ; RTX 5070 Ti selon le retour d'un utilisateur. Les autres générations exécutent le même code
+et sont vérifiées au démarrage par l'auto-contrôle sur la carte ; vos résultats sur d'autres cartes sont les bienvenus
 (ouvrez une issue avec la sortie de `--bench 60`).
 
 ## Démarrage rapide
